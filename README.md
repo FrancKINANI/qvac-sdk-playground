@@ -15,6 +15,8 @@ qvac-lab/
 ├── .gitignore                 # excludes node_modules + generated audio
 ├── src/
 │   └── paths.js               # shared path helpers (samples, espeak-ng-data)
+├── scripts/
+│   └── prepare-sample.js      # trim + convert any WAV to a short 16 kHz mono sample
 ├── examples/
 │   ├── registry.js            # inspect the model registry (run first)
 │   ├── transcription.js       # Whisper speech-to-text
@@ -38,9 +40,15 @@ qvac-lab/
 npm install
 ```
 
-Audio input: put a short speech sample (ideally mono 16 kHz WAV) at `samples/input.wav`.
-The bundled `samples/input.wav` is a ~1 min mono 44.1 kHz file — Whisper resamples it
-internally, so it works as-is. The full pipeline writes its answer to `samples/response.wav`.
+Audio input: a short mono 16 kHz WAV lives at `samples/input.wav`. To regenerate it
+from your own recording (any 16-bit PCM WAV — mono or stereo, any sample rate):
+
+```bash
+npm run prepare-sample -- path/to/your.wav         # default: 15 seconds
+npm run prepare-sample -- path/to/your.wav 10      # shorter clip
+```
+
+The full pipeline writes its answer to `samples/response.wav`.
 
 ## Usage
 
@@ -48,6 +56,7 @@ Model names are not hardcoded — start with the registry example to verify what
 actually available before anything else:
 
 ```bash
+npm run prepare-sample -- path/to/your.wav   # optional: regenerate samples/input.wav
 npm run list-models        # registry reality check (run first)
 npm run speech-to-text     # transcribe samples/input.wav
 npm run embeddings-rag     # local vector index + similarity search

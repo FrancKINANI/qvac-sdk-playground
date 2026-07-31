@@ -4,6 +4,7 @@
   "type": "module",
   "description": "Hands-on playground for the QVAC SDK (Tether's local-first AI SDK)",
   "scripts": {
+    "prepare-sample": "node scripts/prepare-sample.js",
     "list-models": "node examples/registry.js",
     "speech-to-text": "node examples/transcription.js",
     "embeddings-rag": "node examples/embeddings.js",
@@ -12,6 +13,6 @@
     "full-pipeline": "node examples/pipeline.js"
   },
   "dependencies": {
-    "@qvac/sdk": "latest"
+    "@qvac/sdk": "0.16.0"
   }
 }
