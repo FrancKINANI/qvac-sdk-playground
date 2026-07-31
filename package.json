@@ -1,0 +1,17 @@
+{
+  "name": "qvac-lab",
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Hands-on playground for the QVAC SDK (Tether's local-first AI SDK)",
+  "scripts": {
+    "list-models": "node examples/registry.js",
+    "speech-to-text": "node examples/transcription.js",
+    "embeddings-rag": "node examples/embeddings.js",
+    "text-generation": "node examples/generation.js",
+    "text-to-speech": "node examples/synthesis.js",
+    "full-pipeline": "node examples/pipeline.js"
+  },
+  "dependencies": {
+    "@qvac/sdk": "latest"
+  }
+}

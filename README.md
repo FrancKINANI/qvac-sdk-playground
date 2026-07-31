@@ -1,0 +1,100 @@
+# QVAC Lab
+
+A hands-on playground for the [QVAC SDK](https://qvac.tether.io) — Tether's open-source,
+local-first AI SDK that runs models fully on-device (via the `qvac-fabric` engine, a
+[llama.cpp](https://github.com/ggerganov/llama.cpp) fork). No cloud, no API keys:
+models are downloaded once from the QVAC P2P model registry and cached locally.
+
+## Project structure
+
+```
+qvac-lab/
+├── README.md                  # this file
+├── package.json               # npm scripts (one per example)
+├── qvac.config.json           # SDK config (registry download tuning)
+├── .gitignore                 # excludes node_modules + generated audio
+├── src/
+│   └── paths.js               # shared path helpers (samples, espeak-ng-data)
+├── examples/
+│   ├── registry.js            # inspect the model registry (run first)
+│   ├── transcription.js       # Whisper speech-to-text
+│   ├── embeddings.js          # embeddings + minimal RAG
+│   ├── generation.js          # LLM text generation (streaming)
+│   ├── synthesis.js           # Piper text-to-speech
+│   └── pipeline.js            # STT → RAG → LLM → TTS end-to-end
+└── samples/
+    └── input.wav              # short mono audio used by STT and the pipeline
+```
+
+## Prerequisites
+
+- Node.js 20+ (developed on Node 24)
+- Internet access to the QVAC P2P registry (Hyperswarm) for the initial model downloads
+- ~5–10 GB free disk space (`node_modules` alone is ~5 GB)
+
+## Setup
+
+```bash
+npm install
+```
+
+Audio input: put a short speech sample (ideally mono 16 kHz WAV) at `samples/input.wav`.
+The bundled `samples/input.wav` is a ~1 min mono 44.1 kHz file — Whisper resamples it
+internally, so it works as-is. The full pipeline writes its answer to `samples/response.wav`.
+
+## Usage
+
+Model names are not hardcoded — start with the registry example to verify what is
+actually available before anything else:
+
+```bash
+npm run list-models        # registry reality check (run first)
+npm run speech-to-text     # transcribe samples/input.wav
+npm run embeddings-rag     # local vector index + similarity search
+npm run text-generation    # streaming LLM answer (no audio required)
+npm run text-to-speech     # synthesize samples/output.wav
+npm run full-pipeline      # the whole chain in one run
+```
+
+Or run the files directly: `node examples/generation.js`.
+
+### Notes on each example
+
+- **registry.js**: queries the P2P registry. The first call can take a while while the
+  DHT bootstraps; subsequent calls are faster.
+- **generation.js**: best first demo — no audio file needed, fastest feedback. It streams
+  tokens so you can watch the per-token latency.
+- **synthesis.js**: Piper requires an `espeak-ng-data` directory for phonemization. Set
+  `ESPEAK_DATA_PATH` if the default (`./espeak-ng-data`) is not where your install keeps it.
+
+## Configuration
+
+`qvac.config.json` tunes the registry downloads for slow/high-latency networks:
+
+```json
+{
+  "loggerLevel": "info",
+  "loggerConsoleOutput": true,
+  "registryStreamTimeoutMs": 600000,
+  "registryDownloadMaxRetries": 5,
+  "httpConnectionTimeoutMs": 30000
+}
+```
+
+- `registryStreamTimeoutMs` — how long the SDK waits on a stalled P2P block before
+  declaring a `REQUEST_TIMEOUT` (default is 60 000 ms; raised here to 10 min).
+- `registryDownloadMaxRetries` — number of automatic retries after a P2P timeout (default 3).
+
+## Troubleshooting
+
+| Symptom | Fix |
+| --- | --- |
+| `npm install` times out | Slow network: retry, it resumes from the npm cache. |
+| `MODEL_LOAD_FAILED: REQUEST_TIMEOUT` | Slow P2P download: raise `registryStreamTimeoutMs` in `qvac.config.json` and re-run — downloads resume, models are cached in `~/.qvac/models`. |
+| `registry.js` hangs on first run | DHT bootstrap: wait, then re-run. |
+| TTS phonemization errors | Point `ESPEAK_DATA_PATH` to a valid `espeak-ng-data`. |
+
+## Links
+
+- SDK docs: <https://qvac.tether.io>
+- Source: <https://github.com/tetherto/qvac>

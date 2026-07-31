@@ -1,0 +1,7 @@
+{
+  "loggerLevel": "info",
+  "loggerConsoleOutput": true,
+  "registryStreamTimeoutMs": 600000,
+  "registryDownloadMaxRetries": 5,
+  "httpConnectionTimeoutMs": 30000
+}
