@@ -91,10 +91,14 @@ the speech, e.g. `ASR_LANGUAGE=en TTS_LANGUAGE=en npm run full-pipeline`.
   tokens so you can watch the per-token latency.
 - **synthesis.js**: uses Supertonic 3 (multilingual GGUF, no espeak-ng-data needed). Set
   `TTS_LANGUAGE` (default `en`) and `TTS_TEXT` to override the sentence.
-- **assistant.js**: interactive voice chat. Records from the mic (`arecord`), answers out
-  loud (`aplay`), keeps the 4 models loaded and the conversation history, and loops until
-  you say a stop word (`exit`, `quit`, `goodbye`, `stop`, `bye`) or press Ctrl+C.
-  Tuning: `RECORD_SECONDS` (default 8), `MAX_TURNS`, `INPUT_FILE` (skip the mic),
+- **assistant.js**: interactive voice chat. Stays "asleep" until you say the **wake word**
+  (`WAKE_WORD`, default `hey qvac` — common whisper mishearings like "hey kuvak" count
+  too), then records from the mic with **voice-activity detection** (VAD — captures only
+  while you speak, no fixed window), answers out loud (`aplay`), keeps the 4 models loaded
+  and the conversation history, and loops until you say a stop word (`exit`, `quit`,
+  `goodbye`, `stop`, `bye`) or press Ctrl+C.
+  Tuning: `WAKE_WORD` (set to `""` to always listen), `VAD_THRESHOLD`, `VAD_SILENCE_MS`,
+  `VAD_MAX_MS`, `VAD_LISTEN_MS`, `MAX_TURNS`, `INPUT_FILE` (skip the mic),
   `NO_PLAY` (skip speaker playback).
 
 ## Configuration

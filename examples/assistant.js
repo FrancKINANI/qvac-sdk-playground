@@ -1,8 +1,10 @@
 // Interactive voice conversation: STT → RAG → LLM → TTS, looping forever.
 //
-// Each turn: record your voice from the mic (arecord) → transcribe it (Whisper)
-// → retrieve context (embeddings/RAG) → answer (LLM) → synthesize speech
-// (Supertonic 3) → play it back on the speakers (aplay) → listen again.
+// It stays "asleep" until you say the wake word (default "hey qvac" — common
+// whisper-tiny mishearings like "hey kuvak" also count). Then each turn:
+// capture your voice from the mic (arecord + voice-activity detection)
+// → transcribe it (Whisper) → retrieve context (embeddings/RAG) → answer (LLM)
+// → synthesize speech (Supertonic 3) → play it back on the speakers (aplay) → listen again.
 //
 // Unlike the one-shot pipeline, the 4 models stay loaded across turns and the
 // conversation history is kept, so this behaves like a real back-and-forth chat.
@@ -13,7 +15,12 @@
 // Environment variables:
 //   ASR_LANGUAGE    Whisper language             (default "en")
 //   TTS_LANGUAGE    spoken answer language       (default "en")
-//   RECORD_SECONDS  recording window in seconds  (default 8)
+//   VAD_THRESHOLD   min RMS for speech           (default 800; adapts to room noise)
+//   VAD_SILENCE_MS  silence tail ending capture  (default 900)
+//   VAD_MAX_MS      hard cap per utterance       (default 15000)
+//   VAD_LISTEN_MS   wait for speech before giving up (default 10000)
+//   WAKE_WORD       phrase that wakes the assistant (default "hey qvac"; "" = always listen)
+//   WAKE_ACK        spoken acknowledgment on wake (default "Yes? How can I help?"; "" = silent)
 //   MAX_TURNS       stop after N turns           (default 0 = unlimited; handy for tests)
 //   INPUT_FILE      skip the mic and read this WAV instead (headless testing)
 //   NO_PLAY         set to 1 to skip speaker playback (still writes response.wav)
@@ -33,16 +40,18 @@ import {
   LLAMA_3_2_1B_INST_Q4_0,
   TTS_MULTILINGUAL_SUPERTONIC3_Q8_0,
 } from "@qvac/sdk";
-import { SAMPLES_DIR } from "../src/paths.js";
+import { SAMPLES_DIR, INPUT_AUDIO } from "../src/paths.js";
 import { samplesToWav } from "../src/wav.js";
+import { recordUtterance } from "../src/vad.js";
+import { containsWakeWord, extractAfterWakeWord } from "../src/wakeword.js";
 
 const TTS_SAMPLE_RATE = 44100;
-const INPUT_PATH = path.join(SAMPLES_DIR, "input.wav");
 const RESPONSE_PATH = path.join(SAMPLES_DIR, "response.wav");
-const RECORD_SECONDS = Number(process.env.RECORD_SECONDS ?? 8);
 const MAX_TURNS = Number(process.env.MAX_TURNS ?? 0);
 const INPUT_FILE = process.env.INPUT_FILE ?? "";
 const NO_PLAY = process.env.NO_PLAY === "1";
+const WAKE_WORD = (process.env.WAKE_WORD ?? "hey qvac").trim(); // "" disables the wake gate
+const WAKE_ACK = (process.env.WAKE_ACK ?? "Yes? How can I help?").trim(); // "" = silent ack
 const STOP_WORDS = new Set(["exit", "quit", "goodbye", "good bye", "stop", "bye"]);
 
 // Whisper hallucinates punctuation on near-silent audio — treat that as "no
@@ -56,25 +65,21 @@ function isStopWord(text) {
   return STOP_WORDS.has(t);
 }
 
-function recordFromMic() {
-  console.log(`🎙️  Recording ${RECORD_SECONDS}s — speak now...`);
-  const res = spawnSync(
-    "arecord",
-    ["-f", "S16_LE", "-r", "16000", "-c", "1", "-d", String(RECORD_SECONDS), "-q", INPUT_PATH],
-    { encoding: "utf8" },
-  );
-  if (res.status !== 0) {
-    throw new Error(`arecord failed: ${res.stderr?.trim() || res.error?.message || "unknown error"}`);
-  }
-}
-
-function prepareInput() {
+// Capture one utterance with VAD (stops automatically when the speaker pauses).
+// Returns false if nothing was heard, so the loop simply listens again.
+async function prepareInput(prompt = "🎙️  Listening — speak now (VAD stops when you pause)...") {
   if (INPUT_FILE) {
-    fs.copyFileSync(INPUT_FILE, INPUT_PATH);
+    fs.copyFileSync(INPUT_FILE, INPUT_AUDIO);
     console.log(`📂 Using input file ${INPUT_FILE} (no mic).`);
-  } else {
-    recordFromMic();
+    return true;
   }
+  console.log(prompt);
+  const { reason } = await recordUtterance({ outputPath: INPUT_AUDIO });
+  if (reason !== "capture") {
+    console.log("I didn't catch any speech — let me listen again.");
+    return false;
+  }
+  return true;
 }
 
 function playAnswer() {
@@ -132,6 +137,26 @@ async function main() {
     chunk: false,
   });
 
+  // Record + transcribe one utterance with VAD. Returns the trimmed text, or
+  // null if nothing intelligible was heard.
+  const listenOnce = async (prompt) => {
+    if (!(await prepareInput(prompt))) return null;
+    console.time("1_stt");
+    const text = (await transcribe({ modelId: whisperId, audioChunk: INPUT_AUDIO })).trim();
+    console.timeEnd("1_stt");
+    console.log("You said:", text);
+    if (!isMeaningful(text)) {
+      console.log("I couldn't hear any speech — let me listen again.");
+      return null;
+    }
+    return text;
+  };
+
+  const sayGoodbye = async () => {
+    console.log("Goodbye! 👋");
+    await say(ttsId, "Goodbye!");
+  };
+
   const history = [];
   let turn = 0;
 
@@ -141,22 +166,48 @@ async function main() {
       console.log(`\nReached MAX_TURNS=${MAX_TURNS} — ending the session.`);
       break;
     }
-    console.log(`\n${"=".repeat(52)}\n[Turn ${turn}] Speak now — say "exit", "quit", "goodbye" or "stop" to end.`);
-    prepareInput();
+    console.log(`\n${"=".repeat(52)}\n[Turn ${turn}] Say "exit", "quit", "goodbye" or "stop" to end.`);
 
-    // 1. STT
-    console.time("1_stt");
-    const userText = (await transcribe({ modelId: whisperId, audioChunk: INPUT_PATH })).trim();
-    console.timeEnd("1_stt");
-    console.log("You said:", userText);
+    // 0. Wake-word gate (optional): stay asleep until the user says the wake
+    // phrase. Skipped in headless mode (INPUT_FILE) — no wake word needed there.
+    let userText = null;
+    let stopping = false;
+    if (WAKE_WORD && !INPUT_FILE) {
+      console.log(`💤 Listening for the wake word "${WAKE_WORD}"...`);
+      while (true) {
+        const heard = await listenOnce(`💤 Listening for the wake word "${WAKE_WORD}"...`);
+        if (heard === null) continue;
+        if (isStopWord(heard)) {
+          await sayGoodbye();
+          stopping = true;
+          break;
+        }
+        if (containsWakeWord(heard, WAKE_WORD)) {
+          // "hey QVAC, what time is it?" — reuse the tail as the question when
+          // the same utterance already contains one; otherwise listen for it.
+          // (extractAfterWakeWord returns null or trimmed non-empty text.)
+          const followUp = extractAfterWakeWord(heard, WAKE_WORD);
+          if (followUp) {
+            userText = followUp;
+            console.log(`✅ Wake word heard — continuing with: ${userText}`);
+          } else {
+            console.log("✅ Wake word heard — go ahead.");
+            if (WAKE_ACK) await say(ttsId, WAKE_ACK); // spoken acknowledgment
+          }
+          break;
+        }
+        console.log(`(didn't hear "${WAKE_WORD}" — listening again...)`);
+      }
+      if (stopping) break;
+    }
 
-    if (!isMeaningful(userText)) {
-      console.log("I couldn't hear any speech — let me listen again.");
-      continue;
+    // 1. STT — the actual question (unless the wake utterance already had one)
+    if (userText === null) {
+      userText = await listenOnce("🎙️  Listening for your question...");
+      if (userText === null) continue;
     }
     if (isStopWord(userText)) {
-      console.log("Goodbye! 👋");
-      await say(ttsId, "Goodbye!");
+      await sayGoodbye();
       break;
     }
 
