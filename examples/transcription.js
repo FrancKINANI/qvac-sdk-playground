@@ -8,6 +8,11 @@ async function main() {
   const modelId = await loadModel({
     modelSrc: WHISPER_TINY,
     modelType: "whisper",
+    // Whisper defaults to English. Override with ASR_LANGUAGE=<code>
+    // (e.g. ASR_LANGUAGE=fr) to transcribe another language.
+    modelConfig: {
+      language: process.env.ASR_LANGUAGE || "en",
+    },
     onProgress: (p) => process.stdout.write(`\rloading: ${JSON.stringify(p)}`),
   });
   console.timeEnd("model_load");
