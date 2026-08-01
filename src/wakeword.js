@@ -18,7 +18,7 @@
 export function normalizeText(text) {
   return String(text ?? "")
     .toLowerCase()
-    .replace(/[^a-z\s]/g, " ")
+    .replace(/[^\p{L}\s]/gu, " ")
     .replace(/\s+/g, " ")
     .trim();
 }
@@ -49,8 +49,8 @@ export function containsWakeWord(transcript, wakeWord = "hey qvac") {
   const wake = normalizeText(wakeWord);
   if (!norm || !wake) return false;
 
-  // Exact phrase match already.
-  if (norm.includes(wake)) return true;
+  // Exact phrase match with boundaries.
+  if (new RegExp(`\\b${wake}\\b`).test(norm)) return true;
 
   // Expand the wake phrase into greeting + key token, e.g. "hey qvac".
   const parts = wake.split(" ");
@@ -63,7 +63,7 @@ export function containsWakeWord(transcript, wakeWord = "hey qvac") {
   for (const g of greetings) {
     for (const k of keys) {
       const phrase = `${g} ${k}`.trim();
-      if (phrase && norm.includes(phrase)) return true;
+      if (phrase && new RegExp(`\\b${phrase}\\b`).test(norm)) return true;
     }
   }
 
@@ -94,9 +94,11 @@ export function extractAfterWakeWord(transcript, wakeWord = "hey qvac") {
   candidates.sort((a, b) => b.length - a.length);
 
   for (const phrase of candidates) {
-    const idx = norm.indexOf(phrase);
-    if (idx >= 0) {
-      const rest = norm.slice(idx + phrase.length).trim();
+    const regex = new RegExp(`\\b${phrase}\\b`);
+    const match = norm.match(regex);
+    if (match) {
+      const idx = match.index;
+      const rest = norm.slice(idx + match[0].length).trim();
       return rest || null;
     }
   }

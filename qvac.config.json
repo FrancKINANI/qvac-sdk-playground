@@ -1,5 +1,5 @@
 {
-  "loggerLevel": "info",
+  "loggerLevel": "warn",
   "loggerConsoleOutput": true,
   "registryStreamTimeoutMs": 600000,
   "registryDownloadMaxRetries": 5,

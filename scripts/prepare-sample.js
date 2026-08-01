@@ -14,6 +14,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { createWavHeader } from "../src/wav.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(here, "..");
@@ -94,21 +95,7 @@ function toMono16k(buf, fmt, data, duration) {
 }
 
 function writeWav(file, pcm) {
-  const byteRate = TARGET_RATE * BITS_PER_SAMPLE / 8;
-  const header = Buffer.alloc(44);
-  header.write("RIFF", 0, "ascii");
-  header.writeUInt32LE(36 + pcm.length, 4);
-  header.write("WAVE", 8, "ascii");
-  header.write("fmt ", 12, "ascii");
-  header.writeUInt32LE(16, 16);
-  header.writeUInt16LE(1, 20); // PCM
-  header.writeUInt16LE(1, 22); // mono
-  header.writeUInt32LE(TARGET_RATE, 24);
-  header.writeUInt32LE(byteRate, 28);
-  header.writeUInt16LE(BITS_PER_SAMPLE / 8, 32); // block align
-  header.writeUInt16LE(BITS_PER_SAMPLE, 34);
-  header.write("data", 36, "ascii");
-  header.writeUInt32LE(pcm.length, 40);
+  const header = createWavHeader(pcm.length, TARGET_RATE);
   fs.writeFileSync(file, Buffer.concat([header, pcm]));
 }
 

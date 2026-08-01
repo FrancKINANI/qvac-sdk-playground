@@ -58,8 +58,10 @@ export function createVadDetector(options = {}) {
   const preRollFrames = 3;
 
   let held = Buffer.alloc(0); // leftover bytes between feeds (partial frame)
-  let pending = [];           // pre-roll history while idle
-  let captured = [];          // utterance samples
+  let pendingChunks = [];     // pre-roll history while idle (Int16Array chunks)
+  let pendingLen = 0;         // total samples across pendingChunks
+  let capturedChunks = [];    // utterance samples (Int16Array chunks)
+  let capturedLen = 0;        // total samples across capturedChunks
   let noiseFloor = 0;
   let silenceRun = 0;
   let framesSeen = 0;
@@ -72,6 +74,11 @@ export function createVadDetector(options = {}) {
     return Math.sqrt(sum / frame.length);
   };
 
+  const pushCaptured = (chunk) => {
+    capturedChunks.push(chunk);
+    capturedLen += chunk.length;
+  };
+
   const processFrame = (frame) => {
     framesSeen++;
     const energy = rms(frame);
@@ -81,19 +88,25 @@ export function createVadDetector(options = {}) {
       if (energy >= adaptive) {
         speaking = true;
         silenceRun = 0;
-        captured.push(...pending, ...frame); // include the pre-roll
-        pending = [];
+        // Flush the pre-roll into captured, then add the current frame.
+        for (const chunk of pendingChunks) pushCaptured(chunk);
+        pendingChunks = [];
+        pendingLen = 0;
+        pushCaptured(frame);
       } else {
         // Track the room noise floor only while idle so the threshold adapts.
         noiseFloor = noiseFloor === 0 ? energy : noiseFloor * 0.95 + energy * 0.05;
-        pending.push(...frame);
-        if (pending.length > frameSize * preRollFrames) {
-          pending.splice(0, pending.length - frameSize * preRollFrames);
+        pendingChunks.push(frame);
+        pendingLen += frame.length;
+        // Trim the pre-roll to at most preRollFrames worth of samples.
+        const maxPending = frameSize * preRollFrames;
+        while (pendingLen > maxPending && pendingChunks.length > 0) {
+          pendingLen -= pendingChunks.shift().length;
         }
         if (framesSeen >= listenFrames) return "timeout";
       }
     } else {
-      captured.push(...frame);
+      pushCaptured(frame);
       if (energy < adaptive) {
         if (++silenceRun >= silenceFrames) return "capture";
       } else {
@@ -101,7 +114,7 @@ export function createVadDetector(options = {}) {
       }
     }
 
-    if (captured.length >= maxFrames * frameSize) return "capture";
+    if (capturedLen >= maxFrames * frameSize) return "capture";
     return null;
   };
 
@@ -114,7 +127,11 @@ export function createVadDetector(options = {}) {
       while (held.length >= frameBytes) {
         const frameBuf = held.subarray(0, frameBytes);
         held = held.subarray(frameBytes);
-        const frame = new Int16Array(frameBuf.buffer, frameBuf.byteOffset, frameSize);
+        
+        // Safely copy the bytes to a newly allocated and aligned Int16Array
+        const frame = new Int16Array(frameSize);
+        Buffer.from(frame.buffer, frame.byteOffset, frame.byteLength).set(frameBuf);
+
         const status = processFrame(frame);
         if (status) {
           done = true;
@@ -124,7 +141,14 @@ export function createVadDetector(options = {}) {
       return null;
     },
     capturedSamples() {
-      return new Int16Array(captured);
+      if (capturedLen === 0) return new Int16Array(0);
+      const result = new Int16Array(capturedLen);
+      let offset = 0;
+      for (const chunk of capturedChunks) {
+        result.set(chunk, offset);
+        offset += chunk.length;
+      }
+      return result;
     },
   };
 }
@@ -168,7 +192,11 @@ export function recordUtterance({ outputPath, sampleRate = VAD_DEFAULTS.sampleRa
       if (settled) return;
       settled = true;
       clearTimeout(safetyTimer);
-      reject(new Error(`arecord failed to start: ${err.message}`));
+      let errMsg = err.message;
+      if (err.code === "ENOENT") {
+        errMsg = `arecord binary not found. Please install 'alsa-utils' (e.g. 'sudo apt install alsa-utils' on Debian/Ubuntu)`;
+      }
+      reject(new Error(`arecord failed to start: ${errMsg}`));
     });
     child.stdout.on("data", (chunk) => {
       const status = detector.feed(chunk);

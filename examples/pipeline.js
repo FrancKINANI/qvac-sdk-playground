@@ -7,61 +7,19 @@
 import fs from "node:fs";
 import path from "node:path";
 import {
-  loadModel,
-  unloadModel,
   transcribe,
-  ragIngest,
   ragSearch,
   completion,
   textToSpeech,
-  WHISPER_TINY,
-  GTE_LARGE_FP16,
-  LLAMA_3_2_1B_INST_Q4_0,
-  TTS_MULTILINGUAL_SUPERTONIC3_Q8_0,
 } from "@qvac/sdk";
 import { INPUT_AUDIO, SAMPLES_DIR } from "../src/paths.js";
 import { samplesToWav } from "../src/wav.js";
-
-const TTS_SAMPLE_RATE = 44100;
+import { loadAllModels, unloadAllModels, TTS_SAMPLE_RATE, RAG_WORKSPACE } from "../src/models.js";
 
 async function main() {
   console.log("Loading the 4 models (once)...");
-  const [whisperId, embedId, llmId, ttsId] = await Promise.all([
-    loadModel({
-      modelSrc: WHISPER_TINY,
-      modelType: "whisper",
-      // Whisper defaults to English. Override with ASR_LANGUAGE=<code>
-      // (e.g. ASR_LANGUAGE=fr) to transcribe another language.
-      modelConfig: {
-        language: process.env.ASR_LANGUAGE || "en",
-      },
-    }),
-    loadModel({ modelSrc: GTE_LARGE_FP16, modelType: "embeddings" }),
-    loadModel({ modelSrc: LLAMA_3_2_1B_INST_Q4_0, modelType: "llm" }),
-    loadModel({
-      modelSrc: TTS_MULTILINGUAL_SUPERTONIC3_Q8_0,
-      modelType: "tts",
-      modelConfig: {
-        ttsEngine: "supertonic",
-        language: process.env.TTS_LANGUAGE || "en",
-        voice: "F1",
-        ttsSpeed: 1.05,
-        ttsNumInferenceSteps: 5,
-      },
-    }),
-  ]);
-
-  // Minimal knowledge base for RAG
-  await ragIngest({
-    modelId: embedId,
-    workspace: "assistant",
-    documents: [
-      "QVAC is Tether's open-source local-first AI SDK.",
-      "QVAC Fabric is the underlying inference engine, a llama.cpp fork.",
-      "QVAC runs models locally on-device without any cloud dependency.",
-    ],
-    chunk: false,
-  });
+  const models = await loadAllModels();
+  const { whisperId, embedId, llmId, ttsId } = models;
 
   // 1. STT
   console.time("1_stt");
@@ -77,7 +35,7 @@ async function main() {
 
   // 2. Contextual retrieval
   console.time("2_retrieval");
-  const context = await ragSearch({ modelId: embedId, workspace: "assistant", query: userText, topK: 2 });
+  const context = await ragSearch({ modelId: embedId, workspace: RAG_WORKSPACE, query: userText, topK: 2 });
   console.timeEnd("2_retrieval");
 
   // 3. Retrieval-augmented generation
@@ -119,15 +77,11 @@ async function main() {
 
   // Best-effort teardown: unloads race with the worker shutting down and may
   // throw WORKER_SHUTDOWN — the demo output is already written, so don't fail.
-  await Promise.allSettled([
-    unloadModel({ modelId: whisperId }),
-    unloadModel({ modelId: embedId }),
-    unloadModel({ modelId: llmId }),
-    unloadModel({ modelId: ttsId }),
-  ]);
+  await unloadAllModels(models);
 }
 
 main().catch((err) => {
   console.error("❌ Pipeline error:", err);
   process.exit(1);
 });
+
