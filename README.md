@@ -128,6 +128,13 @@ the speech, e.g. `ASR_LANGUAGE=en TTS_LANGUAGE=en npm run full-pipeline`.
 | `registry.js` hangs on first run | DHT bootstrap: wait, then re-run. |
 | TTS wrong language or voice | Set `TTS_LANGUAGE` (e.g. `en`, `fr`) — Supertonic 3 is multilingual. |
 
+## Edge deployment design
+
+See [`docs/edge-api.md`](docs/edge-api.md) for a design proposal that exposes this
+assistant as an HTTP + WebSocket API packaged in Docker — endpoint specs,
+request/response shapes, memory/sizing guidance for edge hardware, and the
+single-container vs microservices trade-off.
+
 ## Links
 
 - SDK docs: <https://qvac.tether.io>
