@@ -10,7 +10,8 @@
     "embeddings-rag": "node examples/embeddings.js",
     "text-generation": "node examples/generation.js",
     "text-to-speech": "node examples/synthesis.js",
-    "full-pipeline": "node examples/pipeline.js"
+    "full-pipeline": "node examples/pipeline.js",
+    "voice-assistant": "node examples/assistant.js"
   },
   "dependencies": {
     "@qvac/sdk": "0.16.0"
